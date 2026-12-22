@@ -71,7 +71,7 @@
     t.lug = t.lug || {}; t.lugPts = 0; t.lugN = 0;
     Object.keys(t.lug).forEach(function (k) { if (t.lug[k] > 0) { t.lugPts += t.lug[k] * LUG[k]; t.lugN += t.lug[k]; } else delete t.lug[k]; });
     var fa = AIRPORT.test(t.from || ''), ta = AIRPORT.test(t.to || '');
-    if (!t.dir) t.dir = fa && !ta ? 'pick' : ta && !fa ? 'drop' : '';
+    var hint = t.dir; t.dir = fa && !ta ? 'pick' : ta && !fa ? 'drop' : (hint || '');
     if (t.dir === 'pick' && t.from && !t.to) { /* 自由格式：只有一個地址 */ }
     t.other = t.addr != null ? t.addr : (t.dir === 'pick' ? t.to : t.dir === 'drop' ? t.from : (t.from || '') + ' ' + (t.to || ''));
     return t;
@@ -92,12 +92,26 @@
     return L;
   }
   // 表單格式（欄位：內容）
-  function parseForm(kv) {
+  function parseForm(kv, extra) {
+    extra = extra || { text: '', dir: '' };
     function get(re) { for (var i = 0; i < kv.length; i++) if (re.test(kv[i][0])) return kv[i][1]; return ''; }
     function getNE(re) { for (var i = 0; i < kv.length; i++) if (re.test(kv[i][0]) && kv[i][1]) return kv[i][1]; return ''; }
-    var t = { name: getNE(/姓名|^名字|^Name|^聯絡人|^旅客/i), phone: getNE(/電話|手機|Phone|聯絡方式/i), date: parseDate(getNE(/日期/)) || getNE(/日期/), timeRaw: getNE(/搭車時間|上車時間|接送時間|用車時間|出發時間|^時間|時間/), from: get(/上車(地址|地點)/), to: get(/下車(地址|地點)/), flight: get(/航班/) };
+    var t = { name: getNE(/姓名|^名字|^Name|^聯絡人|^旅客/i), phone: getNE(/電話|手機|Phone|聯絡方式/i), date: parseDate(getNE(/日期/)) || getNE(/日期/), timeRaw: getNE(/搭車時間|上車時間|接送時間|用車時間|出發時間|^時間|時間/), from: getNE(/上車|報到地|集合|出發地|起點/), to: getNE(/下車|目的地|到達地|終點|送達/), flight: getNE(/航班/) };
     t.time = parseTime(t.timeRaw, true);
-    var total = num(getNE(/乘車人數|乘客|人數/)), adult = num(get(/^大人/)), kid = num(get(/^小孩|^兒童(?!安全)/));
+    // 「聯絡人/電話：林以芃 0918081133」：同一欄同時有姓名和電話
+    var pv = getNE(/電話|手機|Phone|聯絡方式/i), pm2 = pv.match(/\+?\d[\d\-\s]{7,}\d/);
+    if (pm2) { t.phone = pm2[0].trim(); var rest = pv.replace(pm2[0], '').replace(/[,，、\s]+/g, ' ').trim(); if (rest && !t.name) t.name = rest; }
+    else if (pv) t.phone = pv;
+    if (t.name) { t.name = t.name.replace(/\+?\d[\d\-\s]{7,}\d/, '').trim(); }
+    // 沒有冒號的行（例如「11/10」「PM 13:30」「JX205 16:20」）：補日期、時間、航班
+    if (!t.date) t.date = parseDate(extra.text) || '';
+    if (t.time == null) { var tl = extra.lines.filter(function (l) { return !/[A-Za-z]{2}\s?\d{2,4}\s+\d{1,2}:\d{2}/.test(l); }).map(function (l) { return parseTime(l); }).filter(function (x) { return x != null; }); if (tl.length) { t.time = tl[0]; t.timeRaw = hhmm(tl[0]); } }
+    if (!t.flight) { var fre2 = /(?:^|[^A-Za-z0-9])([A-Z]{2}|[A-Z]\d|\d[A-Z])\s?(\d{2,4})(?![\d:：])/g, fm2; while ((fm2 = fre2.exec(extra.text))) { if (/^(AM|PM)$/i.test(fm2[1])) continue; t.flight = fm2[1] + fm2[2]; break; } }
+    t.dir = extra.dir || '';
+    var total = num(getNE(/乘車人數|乘坐人數|乘客|人數/)), adult = num(get(/^大人/)), kid = num(get(/^小孩|^兒童(?!安全)/));
+    var pv2 = getNE(/乘車人數|乘坐人數|乘客|人數/), am2 = pv2.match(/大人\s*(\d+)/), km2 = pv2.match(/(?:小孩|兒童|小朋友)\s*(\d+)/);
+    if (am2) adult = parseInt(am2[1], 10); if (km2) kid = parseInt(km2[1], 10);
+    if (am2 || km2) total = null;
     t.adult = adult; t.kid = kid;
     t.people = total != null && total > 0 ? total : ((adult || 0) + (kid || 0)) || null;
     var seatRaw = get(/安全座椅|增高墊/); t.seatRaw = seatRaw;
@@ -127,20 +141,37 @@
     return finishTrip(t);
   }
   function parse(text) {
-    var kv = [];
-    text.split(/\r?\n/).forEach(function (ln) { var i = ln.search(/[：:]/); if (i < 0) return; kv.push([ln.slice(0, i).replace(/\s+/g, ''), ln.slice(i + 1).trim()]); });
-    var isForm = function (g) { return g.filter(function (x) { return /上車|下車|搭車|搭乘|乘車|乘客|人數|行李|安全座椅|航班/.test(x[0]); }).length >= 3; };
+    var lines = text.split(/\r?\n/), kv = [];
+    lines.forEach(function (ln, idx) {
+      var i = ln.search(/[：:]/); if (i < 0) return;
+      if (/\d\s*$/.test(ln.slice(0, i)) && /^\s*\d{2}/.test(ln.slice(i + 1))) return;   // 16:20 這種時間的冒號不算欄位
+      var key = ln.slice(0, i).replace(/^[\s\d①-⑩]+[.、)）]\s*/, '').replace(/\s+/g, '');
+      kv.push([key, ln.slice(i + 1).trim(), idx]);
+    });
+    var isForm = function (g) { return g.filter(function (x) { return /上車|下車|報到地|目的地|搭車|搭乘|乘車|乘坐|乘客|人數|行李|安全座椅|航班/.test(x[0]); }).length >= 3; };
     // 客人常把接機、送機兩張表單一起貼：欄位名稱第二次出現，就當作下一張表單開始
     var groups = [], cur = [], seen = {};
     kv.forEach(function (x) {
       var base = x[0].replace(/[（(].*$/, '');
-      if (seen[base] && /日期|姓名|上車|下車|航班|電話/.test(base)) { groups.push(cur); cur = []; seen = {}; }
+      if (seen[base] && /日期|姓名|上車|下車|報到地|目的地|航班|電話/.test(base)) { groups.push(cur); cur = []; seen = {}; }
       seen[base] = 1; cur.push(x);
     });
     groups.push(cur);
-    var forms = groups.filter(isForm);
+    var forms = [], prevEnd = -1;
+    groups.forEach(function (g) {
+      if (!g.length) return;
+      var first = g[0][2], last = g[g.length - 1][2], isKv = {};
+      g.forEach(function (x) { isKv[x[2]] = 1; });
+      var region = [];
+      // 這張表單的範圍：上一張結束到這一張結束，扣掉欄位行；剩下的行（送機、日期、時間、航班…）當補充資料
+      for (var i = prevEnd + 1; i <= last; i++) if (!isKv[i] && lines[i].trim() && !(kv.some(function (k) { return k[2] === i; }))) region.push(lines[i].trim());
+      prevEnd = last;
+      if (!isForm(g)) return;
+      var dm = region.join(' ').match(/(送機|接機)/);
+      forms.push(parseForm(g, { lines: region, text: region.join('\n'), dir: dm ? (dm[1] === '送機' ? 'drop' : 'pick') : '' }));
+    });
     var out = { mode: '', trips: [], found: 0 };
-    if (forms.length) { out.mode = 'form'; out.trips = forms.map(parseForm); out.found = kv.length; return out; }
+    if (forms.length) { out.mode = 'form'; out.trips = forms; out.found = kv.length; return out; }
     var blocks = text.split(/\n\s*\n/).map(function (x) { return x.trim(); }).filter(Boolean);
     if (blocks.length < 2) { var parts = text.split(/\r?\n(?=\s*(?:送機|接機))/).map(function (x) { return x.trim(); }).filter(Boolean); if (parts.length > 1) blocks = parts; }
     blocks = blocks.filter(function (b) { return /送機|接機|[市縣區]/.test(b); });
