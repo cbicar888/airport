@@ -109,12 +109,12 @@
     if (!t.flight) { var fre2 = /(?:^|[^A-Za-z0-9])([A-Z]{2}|[A-Z]\d|\d[A-Z])\s?(\d{2,4})(?![\d:：])/g, fm2; while ((fm2 = fre2.exec(extra.text))) { if (/^(AM|PM)$/i.test(fm2[1])) continue; t.flight = fm2[1] + fm2[2]; break; } }
     t.dir = extra.dir || '';
     var total = num(getNE(/乘車人數|乘坐人數|乘客|人數/)), adult = num(get(/^大人/)), kid = num(get(/^小孩|^兒童(?!安全)/));
-    var pv2 = getNE(/乘車人數|乘坐人數|乘客|人數/), am2 = pv2.match(/大人\s*(\d+)/), km2 = pv2.match(/(?:小孩|兒童|小朋友)\s*(\d+)/);
+    var pv2n, pv2 = getNE(/乘車人數|乘坐人數|乘客|人數/), pv2n = pv2.replace(/[（(][^）)]*[）)]/g, ' '), am2 = pv2n.match(/大人\s*(\d+)/) || pv2n.match(/(\d+)\s*大/), km2 = pv2n.match(/(?:小孩|兒童|小朋友)\s*(\d+)/) || pv2n.match(/(\d+)\s*小/);
     if (am2) adult = parseInt(am2[1], 10); if (km2) kid = parseInt(km2[1], 10);
     if (am2 || km2) total = null;
     t.adult = adult; t.kid = kid;
     t.people = total != null && total > 0 ? total : ((adult || 0) + (kid || 0)) || null;
-    var seatRaw = get(/安全座椅|增高墊/); t.seatRaw = seatRaw;
+    var seatRaw = ''; kv.forEach(function (k) { if (!seatRaw && k[1] && /安全座椅|增高墊/.test(k[0].replace(/[（(].*$/, ''))) seatRaw = k[1]; });   // 只看「欄位名稱」本身是座椅的；「乘車人數（…是否需要安全座椅）」這種人數欄不算 t.seatRaw = seatRaw;
     t.seats = seatCount(seatRaw, false); t.seatGuess = false;
     t.lug = { large: num(get(/28吋|大型行李/)), mid: num(get(/22|中型行李/)), small: num(get(/20吋|小型行李/)), fat: num(get(/胖胖/)), bag: num(get(/手提/)), petbag: num(get(/寵物外出|寵物行李袋/)), petcart: num(get(/寵物推車|運輸籠/)) };
     Object.keys(t.lug).forEach(function (k) { t.lug[k] = t.lug[k] || 0; });
