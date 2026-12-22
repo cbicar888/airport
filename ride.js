@@ -5,7 +5,7 @@
   var GAS = 'https://script.google.com/macros/s/AKfycbwNxd1BkqOeH5FQOqA3biPO-Dg7O51-Df9LrjE5Xj4eHd9ZUf8hn2x1srfDAPEaw5xvAg/exec';
   var TYPES = ['一般', '阿法車款', '達信'];                 // 客人類別（要增減改這裡）
   var C = { list: [], ok: false, err: '', type: '全部', q: '', open: '' };
-  var PIN = ''; try { PIN = localStorage.getItem('cbi_pin') || ''; } catch (e) {}
+  var PIN = ''; try { PIN = localStorage.getItem('cbi_ride_pin') || ''; } catch (e) {}
   /* ====== 價格與規則（要調整只改這裡）====== */
   var CARS = [
     { id: 'sedan', name: '豪華轎車（五人座）', short: '轎車', pick: 1200, drop: 1000, icon: '🚗' },
@@ -210,9 +210,10 @@
     var isGet = !body;
     var url = GAS + '?action=getCust&pin=' + encodeURIComponent(PIN) + '&_=' + Date.now();
     return fetch(isGet ? url : GAS, isGet ? {} : { method: 'POST', body: JSON.stringify(Object.assign({ pin: PIN }, body)) }).then(function (r) { return r.json(); }).then(function (d) {
+      if (d && d.error === 'NOPIN') { C.err = '尚未在 Apps Script 設定 CUST_PIN（客人資料密碼），為了保護個資，設定前無法使用'; throw new Error('nopin'); }
       if (d && d.error === 'AUTH') {
         return new Promise(function (res, rej) {
-          askSecret('🔒 請輸入員工 PIN', function (v, done) { PIN = v; try { localStorage.setItem('cbi_pin', PIN); } catch (e) {} api(body).then(function (x) { done(''); res(x); }, function (er) { done('連線失敗'); rej(er); }); }, function () { rej(new Error('cancel')); });
+          askSecret('🔒 請輸入客人資料密碼', function (v, done) { PIN = v; try { localStorage.setItem('cbi_ride_pin', PIN); } catch (e) {} api(body).then(function (x) { done(''); res(x); }, function (er) { done('連線失敗'); rej(er); }); }, function () { rej(new Error('cancel')); });
         });
       }
       return d;
@@ -220,7 +221,7 @@
   }
   function loadCust() {
     return api().then(function (d) { if (d && Array.isArray(d.list)) { C.list = d.list; C.ok = true; C.err = ''; } else C.err = 'Apps Script 還沒更新（沒有客人資料功能）'; render(); },
-      function () { C.err = '客人資料載入失敗'; render(); });
+      function (er) { if (!(er && er.message === 'nopin')) C.err = (er && er.message === 'cancel') ? '需要輸入客人資料密碼才能使用' : '客人資料載入失敗'; render(); });
   }
   function askSecret(title, submit, onCancel) {
     var dlg = document.createElement('dialog'); dlg.className = 'r-dlg';
@@ -256,7 +257,7 @@
       api({ action: 'confirmBooking', name: f.name.value, phone: f.phone.value, type: f.type.value, note: f.note.value, booking: booking }).then(function (d) {
         if (d && d.ok) { var i = C.list.map(function (c) { return c.id; }).indexOf(d.cust.id); if (i >= 0) C.list[i] = d.cust; else C.list.push(d.cust); dlg.close(); render(); alert('✅ 已確定預約\n' + (d.cust.name || d.cust.phone) + '（' + d.cust.type + '）　共 ' + d.cust.bookings.length + ' 次預約'); }
         else { err.textContent = (d && d.msg) || '儲存失敗（Apps Script 可能還沒更新）'; ok.disabled = false; }
-      }, function (er) { if (er && er.message === 'cancel') { dlg.close(); return; } err.textContent = '連線失敗'; ok.disabled = false; });
+      }, function (er) { if (er && er.message === 'cancel') { dlg.close(); return; } err.textContent = (er && er.message === 'nopin') ? C.err : '連線失敗'; ok.disabled = false; });
     };
     dlg.showModal();
   }
