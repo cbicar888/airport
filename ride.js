@@ -4,7 +4,7 @@
   var root = document.getElementById('rideRoot');
   var GAS = 'https://script.google.com/macros/s/AKfycbwNxd1BkqOeH5FQOqA3biPO-Dg7O51-Df9LrjE5Xj4eHd9ZUf8hn2x1srfDAPEaw5xvAg/exec';
   var TYPES = ['一般', '阿法車款', '達信'];                 // 客人類別（要增減改這裡）
-  var C = { list: [], ok: false, err: '', type: '全部', q: '', open: '' };
+  var C = { tpl: '', list: [], ok: false, err: '', type: '全部', q: '', open: '' };
   var PIN = ''; try { PIN = localStorage.getItem('cbi_ride_pin') || ''; } catch (e) {}
   /* ====== 價格與規則（要調整只改這裡）====== */
   var CARS = [
@@ -40,6 +40,15 @@
     m = v.match(/[零〇一二兩两三四五六七八九十]+/);
     if (m) { var t = m[0]; if (t === '十') return 10; if (t.length === 2 && t[0] === '十') return 10 + CN[t[1]]; if (t.length === 2 && t[1] === '十') return CN[t[0]] * 10; return CN[t[0]]; }
     return null;
+  }
+  // 兒童座椅數量：有寫數字才算；「不需要／否／無」＝0；沒寫就是 0（預設不收費）
+  function seatCount(raw, mentioned) {
+    raw = String(raw || '').trim(); if (!raw) return 0;
+    var d = raw.match(/\d+/); if (d) return parseInt(d[0], 10);
+    var cn = raw.match(/[一二兩两三四五六七八九十]/); if (cn && !/不|否|無|沒|没|免/.test(raw)) return CN[cn[0]] || 0;
+    if (/不|否|無|无|沒|没|免|^(no|n|x|-+)$/i.test(raw)) return 0;
+    if (/需要|要|有|是|yes|^y$/i.test(raw)) return 1;
+    return mentioned ? 1 : 0;
   }
   function parseTime(v, loose) {
     v = String(v || '').trim(); if (!v) return null;
@@ -92,7 +101,7 @@
     t.adult = adult; t.kid = kid;
     t.people = total != null && total > 0 ? total : ((adult || 0) + (kid || 0)) || null;
     var seatRaw = get(/安全座椅|增高墊/); t.seatRaw = seatRaw;
-    var sn = num(seatRaw); t.seats = sn != null ? sn : (seatRaw ? 1 : 0); t.seatGuess = sn == null && !!seatRaw;
+    t.seats = seatCount(seatRaw, false); t.seatGuess = false;
     t.lug = { large: num(get(/28吋|大型行李/)), mid: num(get(/22|中型行李/)), small: num(get(/20吋|小型行李/)), fat: num(get(/胖胖/)), bag: num(get(/手提/)), petbag: num(get(/寵物外出|寵物行李袋/)), petcart: num(get(/寵物推車|運輸籠/)) };
     Object.keys(t.lug).forEach(function (k) { t.lug[k] = t.lug[k] || 0; });
     if (!Object.keys(t.lug).some(function (k) { return t.lug[k] > 0; })) { var lv = getNE(/行李/); if (lv) t.lug = parseLugText(lv); }
@@ -114,7 +123,7 @@
     t.adult = ad1 ? num(ad1[1]) : null; t.kid = kd ? num(kd[1]) : null;
     t.people = (t.adult != null || t.kid != null) ? (t.adult || 0) + (t.kid || 0) : (tot ? num(tot[1]) : null);
     t.lug = parseLugText(flat);
-    var st = flat.match(/(?:安全座椅|兒童座椅|汽座|增高墊)\s*[*xX×]?\s*(\d+)?/); t.seats = st ? (st[1] ? parseInt(st[1], 10) : 1) : 0; t.seatRaw = st ? st[0] : '';
+    var st = flat.match(/.{0,4}(?:安全座椅|兒童座椅|汽座|增高墊).{0,8}/); t.seatRaw = st ? st[0] : ''; var sd = st && st[0].match(/(?:安全座椅|兒童座椅|汽座|增高墊)\s*[*xX×]?\s*(\d+)/); t.seats = st ? (sd ? parseInt(sd[1], 10) : seatCount(st[0].replace(/\d+/g, ''), true)) : 0; t.seatGuess = false;
     return finishTrip(t);
   }
   function parse(text) {
@@ -189,13 +198,32 @@
     });
     return { msgs: msgs, rec: rec };
   }
+  var DEF_TPL = '您好～以下為{標題}報價，提供您參考😊\n\n【{車款}】\n{明細}\n\n合計：{合計}\n\n如需預訂，歡迎與我們聯繫！感謝您的詢問，期待為您服務！';
   function copyMsg(car, T, q) {
     var one = T.trips.length === 1, t0 = T.trips[0];
     var head = one ? [t0.date, t0.time != null ? hhmm(t0.time) : '', t0.dir === 'pick' ? '接機' : '送機'].filter(Boolean).join(' ') : '來回接送機';
     var body = q.groups.map(function (g) {
       return (g.title ? '▍' + g.title + '\n' : '') + g.rows.map(function (r) { return '・' + r[0] + '：' + (r[1] < 0 ? '−' : '') + fmt(Math.abs(r[1])); }).join('\n');
     }).join('\n');
-    return '您好～以下為' + head + '報價，提供您參考😊\n\n【' + car.name + '】\n' + body + '\n\n合計：' + fmt(q.total) + '\n\n如需預訂，歡迎與我們聯繫！感謝您的詢問，期待為您服務！';
+    var nm = (T.trips.filter(function (t) { return t.name; })[0] || {}).name || '';
+    var vars = { '標題': head, '車款': car.name, '明細': body, '合計': fmt(q.total), '客人姓名': nm };
+    return (C.tpl || DEF_TPL).replace(/\{([^{}]+)\}/g, function (m, k) { return vars.hasOwnProperty(k) ? vars[k] : m; });
+  }
+  function tplDlg() {
+    var dlg = document.createElement('dialog'); dlg.className = 'r-dlg';
+    dlg.innerHTML = '<form method="dialog"><div class="r-dt">✏️ 報價訊息範本</div><div class="r-info">可用的變數（會自動換成內容）：<br><b>{標題}</b> 例：2027/01/09 04:15 送機　<b>{車款}</b>　<b>{明細}</b> 各項費用　<b>{合計}</b>　<b>{客人姓名}</b></div><textarea rows="10" style="margin-top:8px">' + esc(C.tpl || DEF_TPL) + '</textarea><div class="err"></div><div class="r-da"><button type="button" class="reset">還原預設</button><button type="button" class="cancel">取消</button><button class="ok">儲存</button></div></form>';
+    root.appendChild(dlg);
+    var ta = dlg.querySelector('textarea'), err = dlg.querySelector('.err'), ok = dlg.querySelector('.ok');
+    dlg.addEventListener('close', function () { dlg.remove(); });
+    dlg.querySelector('.cancel').onclick = function () { dlg.close(); };
+    dlg.querySelector('.reset').onclick = function () { ta.value = DEF_TPL; };
+    dlg.querySelector('form').onsubmit = function (e) {
+      e.preventDefault(); ok.disabled = true; err.textContent = '儲存中…';
+      var v = ta.value.trim() === DEF_TPL ? '' : ta.value;
+      api({ action: 'saveTpl', tpl: v }).then(function (d) { if (d && d.ok) { C.tpl = v; dlg.close(); } else { err.textContent = '儲存失敗（Apps Script 可能還沒更新）'; ok.disabled = false; } },
+        function (er) { err.textContent = (er && er.message === 'nopin') ? C.err : '連線失敗'; ok.disabled = false; });
+    };
+    dlg.showModal();
   }
 
   /* ====== 客人資料（存在 Apps Script，同事共用）====== */
@@ -220,7 +248,7 @@
     });
   }
   function loadCust() {
-    return api().then(function (d) { if (d && Array.isArray(d.list)) { C.list = d.list; C.ok = true; C.err = ''; } else C.err = 'Apps Script 還沒更新（沒有客人資料功能）'; render(); },
+    return api().then(function (d) { if (d && Array.isArray(d.list)) { C.list = d.list; C.tpl = d.tpl || ''; C.ok = true; C.err = ''; } else C.err = 'Apps Script 還沒更新（沒有客人資料功能）'; render(); },
       function (er) { if (!(er && er.message === 'nopin')) C.err = (er && er.message === 'cancel') ? '需要輸入客人資料密碼才能使用' : '客人資料載入失敗'; render(); });
   }
   function askSecret(title, submit, onCancel) {
@@ -294,9 +322,9 @@
     var P = S.p, h = '';
     h += headHTML();
     h += '<textarea id="rText" rows="6" placeholder="把客人填好的訊息整段貼在這裡…（表單格式、或像「送機 1/9 AM04:15 板橋…」這種自由寫法都可以）">' + esc(S.text) + '</textarea>';
-    h += '<div class="r-tools"><button data-a="clear">🗑 清除</button><button data-a="form">📋 複製客人填寫表單</button><button data-a="list">📋 複製完整報價表</button></div>';
-    if (!S.text.trim()) { root.innerHTML = h + '<div class="r-empty">貼上客人的訊息，就會自動算出轎車／商務車兩種報價。</div>'; bindText(); return; }
-    if (!P.trips.length) { root.innerHTML = h + '<div class="r-warn">讀不出行程資料。表單請保留「欄位：內容」；自由格式請至少包含「送機／接機」和地址。</div>'; bindText(); return; }
+    h += '<div class="r-tools"><button data-a="clear">🗑 清除</button><button data-a="form">📋 複製客人填寫表單</button><button data-a="list">📋 複製完整報價表</button><button data-a="tpl">✏️ 編輯報價訊息範本</button></div><!--RES-->';
+    if (!S.text.trim()) { out(h + '<div class="r-empty">貼上客人的訊息，就會自動算出轎車／商務車兩種報價。</div>'); return; }
+    if (!P.trips.length) { out(h + '<div class="r-warn">讀不出行程資料。表單請保留「欄位：內容」；自由格式請至少包含「送機／接機」和地址。</div>'); return; }
     var T = tripsOf(), multi = P.trips.length > 1;
     P.trips.forEach(function (t, i) {
       var d = T.trips[i], zone = inZone(t.other), ok = zone.ok || S.zoneForce;
@@ -339,11 +367,11 @@
           '<button class="r-copy" data-a="copy" data-id="' + car.id + '">📋 複製' + car.short + '報價</button><button class="r-book" data-a="book" data-id="' + car.id + '">✅ 確定預約（' + car.short + '）</button></section>';
       }).join('') + '</div>';
     }
-    root.innerHTML = h; bindText();
+    out(h);
   }
-  function bindText() {
-    var t = document.getElementById('rText'); if (!t) return;
-    t.addEventListener('input', function () { S.text = t.value; S.p = parse(S.text); S.dirs = {}; S.zoneForce = false; S.seats = null; S.round = null; S.nightBack = false; S.sign = false; S.km = 0; var pos = t.selectionStart; render(); var n = document.getElementById('rText'); n.focus(); try { n.setSelectionRange(pos, pos); } catch (e) {} });
+  function out(h) {
+    if (S.partial) { var rr = document.getElementById('rRes'); if (rr) { rr.innerHTML = h.slice(h.indexOf('<!--RES-->') + 10); return; } }
+    root.innerHTML = h.replace('<!--RES-->', '<div id="rRes">') + '</div>';
   }
   function copyText(t, btn) {
     function ok() { if (!btn) return; var o = btn.textContent; btn.textContent = '✅ 已複製'; btn.classList.add('done'); setTimeout(function () { btn.textContent = o; btn.classList.remove('done'); }, 1400); }
@@ -359,6 +387,7 @@
     else if (a === 'cdel') { var dc = C.list.filter(function (c) { return c.id === b.dataset.id; })[0]; if (dc && confirm('刪除「' + (dc.name || dc.phone) + '」和他的所有預約紀錄？')) api({ action: 'delCust', id: dc.id }).then(function (d) { if (d && d.ok) { C.list = C.list.filter(function (c) { return c.id !== dc.id; }); C.open = ''; render(); } else alert('刪除失敗'); }); }
     else if (a === 'csave') { var cd = b.closest('details'), cc = C.list.filter(function (c) { return c.id === b.dataset.id; })[0], pl = { action: 'saveCust', id: cc.id }; [].forEach.call(cd.querySelectorAll('[data-k]'), function (el) { pl[el.dataset.k] = el.value; }); api(pl).then(function (d) { if (d && d.ok) { Object.assign(cc, d.cust); alert('✅ 已儲存'); render(); } else alert((d && d.msg) || '儲存失敗'); }); }
     else if (a === 'cfill') { var cf = C.list.filter(function (c) { return c.id === b.dataset.id; })[0]; S.text = '姓名：' + (cf.name || '') + '\n電話號碼：' + (cf.phone || '') + '\n'; S.p = parse(S.text); S.view = 'quote'; render(); var tx = document.getElementById('rText'); if (tx) { tx.focus(); tx.setSelectionRange(S.text.length, S.text.length); } }
+    else if (a === 'tpl') tplDlg();
     else if (a === 'form') copyText(FORM, b);
     else if (a === 'list') copyText(PRICELIST, b);
     else if (a === 'dir') { S.dirs[b.dataset.i] = b.dataset.v; render(); }
@@ -366,7 +395,13 @@
     else if (a === 'copy') { var car = CARS.filter(function (c) { return c.id === b.dataset.id; })[0]; var T = tripsOf(); copyText(copyMsg(car, T, quote(car, T)), b); }
   });
   root.addEventListener('toggle', function (e) { var d = e.target; if (d.classList && d.classList.contains('r-cust')) { if (d.open && C.open !== d.dataset.id) { C.open = d.dataset.id; render(); } else if (!d.open && C.open === d.dataset.id) C.open = ''; } }, true);
-  root.addEventListener('input', function (e) { if (e.target.dataset.a === 'cq') { C.q = e.target.value; var pos = e.target.selectionStart; render(); var n = root.querySelector('.r-search'); n.focus(); try { n.setSelectionRange(pos, pos); } catch (x) {} } });
+  root.addEventListener('input', function (e) {
+    if (e.target.id === 'rText') {
+      var old = S.text.length; S.text = e.target.value; S.p = parse(S.text);
+      if (Math.abs(S.text.length - old) > 15 || !S.text.trim()) { S.dirs = {}; S.zoneForce = false; S.seats = null; S.round = null; S.nightBack = false; S.sign = false; S.km = 0; }
+      S.partial = true; try { render(); } finally { S.partial = false; } return;
+    }
+    if (e.target.dataset.a === 'cq') { C.q = e.target.value; var pos = e.target.selectionStart; render(); var n = root.querySelector('.r-search'); n.focus(); try { n.setSelectionRange(pos, pos); } catch (x) {} } });
   root.addEventListener('change', function (e) {
     var el = e.target, a = el.dataset.a; if (!a) return;
     if (a === 'round' || a === 'sign' || a === 'nightBack') S[a] = el.checked;
