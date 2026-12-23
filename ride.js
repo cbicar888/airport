@@ -262,8 +262,18 @@
     var line = function (r) { return '・' + r[0] + '：' + (r[1] < 0 ? '−' : '') + fmt(Math.abs(r[1])); };
     var body = gs.map(function (g) { return '▍' + g.dir + '明細' + (g.when ? '（' + g.when + '）' : '') + '\n' + g.rows.map(line).join('\n'); }).concat(tail.map(function (g) { return g.rows.map(line).join('\n'); })).join('\n\n');
     var nm = (T.trips.filter(function (t) { return t.name; })[0] || {}).name || '';
-    var vars = { '標題': head, '車款': car.name, '明細': body, '合計': fmt(q.total), '客人姓名': nm };
-    return (C.tpl || DEF_TPL).replace(/\{([^{}]+)\}/g, function (m, k) { return vars.hasOwnProperty(k) ? vars[k] : m; });
+    // 各趟金額（含夜間、座椅等加成）：{送機金額} {接機金額} {優惠} {算式} {金額明細}
+    var sub = { '送機': null, '接機': null }, disc = 0;
+    q.groups.forEach(function (g) { var n = g.rows.reduce(function (m, r) { return m + r[1]; }, 0); if (g.dir) sub[g.dir] = (sub[g.dir] || 0) + n; else disc += -n; });
+    var D = function (n) { return '$' + n; }, parts = [], lines = [];
+    ['送機', '接機'].forEach(function (d) { if (sub[d] != null) { parts.push(sub[d]); lines.push(d + '金額' + D(sub[d])); } });
+    if (disc) lines.push('來回優惠' + D(disc));
+    var formula = parts.length > 1 ? parts.join('+') + (disc ? '-' + disc : '') + '=' + D(q.total) + '！' : '';
+    var vars = { '標題': head, '車款': car.name, '明細': body, '合計': fmt(q.total), '客人姓名': nm,
+      '送機金額': sub['送機'] != null ? D(sub['送機']) : '', '接機金額': sub['接機'] != null ? D(sub['接機']) : '', '優惠': disc ? D(disc) : '', '算式': formula,
+      '金額明細': lines.concat(formula ? [formula] : []).join('\n') };
+    var out = (C.tpl || DEF_TPL).split('\n').filter(function (ln) { var m = ln.match(/\{(送機金額|接機金額|優惠|算式)\}/); return !(m && !vars[m[1]]); }).join('\n');
+    return out.replace(/\{([^{}]+)\}/g, function (m, k) { return vars.hasOwnProperty(k) ? vars[k] : m; });
   }
   function tripRec(t) {
     var lug = Object.keys(t.lug || {}).map(function (k) { return LUG_NAME[k] + '×' + t.lug[k]; }).join('、');
@@ -291,7 +301,7 @@
   function tplDlg(kind) {
     var dsp = kind === 'dispatch', DEF = dsp ? DEF_DTPL : DEF_TPL, cur = (dsp ? C.dtpl : C.tpl) || DEF;
     var hint = dsp ? '可用的變數（會自動換成內容）：<br><b>{姓名} {電話} {日期} {時間} {上車} {下車} {航班} {人數} {行李} {備註} {司機姓名} {司機電話} {車型} {車色} {車牌}</b>'
-      : '可用的變數（會自動換成內容）：<br><b>{標題}</b> 例：2027/01/09 04:15 送機　<b>{車款}</b>　<b>{明細}</b> 各項費用　<b>{合計}</b>　<b>{客人姓名}</b>';
+      : '可用的變數（會自動換成內容）：<br><b>{標題}</b> 例：2027/01/09 04:15 送機　<b>{車款}</b>　<b>{明細}</b> 各項費用　<b>{合計}</b>　<b>{客人姓名}</b><br>各趟金額：<b>{金額明細}</b>（整段：送機金額／接機金額／來回優惠／算式）或單獨用 <b>{送機金額} {接機金額} {優惠} {算式}</b>';
     var dlg = document.createElement('dialog'); dlg.className = 'r-dlg' + (dsp ? ' wide' : '');
     dlg.innerHTML = '<form method="dialog"><div class="r-dt">' + (dsp ? '✏️ 派車資料範本' : '✏️ 報價訊息範本') + '</div><div class="r-info">' + hint + '</div><textarea rows="12" style="margin-top:8px">' + esc(cur) + '</textarea><div class="err"></div><div class="r-da"><button type="button" class="reset">還原預設</button><button type="button" class="cancel">取消</button><button class="ok">儲存</button></div></form>';
     root.appendChild(dlg);
