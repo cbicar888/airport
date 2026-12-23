@@ -50,13 +50,19 @@
     if (/需要|要|有|是|yes|^y$/i.test(raw)) return 1;
     return mentioned ? 1 : 0;
   }
+  var PERIOD = '(?:上午|下午|中午|晚上|早上|凌晨|AM|PM)';
+  // 認得：14:30、2:30pm、下午2點、中午12點、晚上8點半、下午14.15（小數點寫法一定要有上午／下午等字）
   function parseTime(v, loose) {
     v = String(v || '').trim(); if (!v) return null;
-    var pm = /下午|晚上|PM|p\.m/i.test(v), am = /上午|早上|凌晨|AM|a\.m/i.test(v);
-    var m = v.match(/(\d{1,2})\s*[:：點点h]\s*(\d{2})?/) || (loose ? v.match(/\b(\d{2})(\d{2})\b/) : null);
-    if (!m) return null;
-    var h = parseInt(m[1], 10), mi = m[2] ? parseInt(m[2], 10) : 0;
-    if (pm && h < 12) h += 12; if (am && h === 12) h = 0;
+    var pm = /下午|晚上|PM|p\.m/i.test(v), am = /上午|早上|凌晨|AM|a\.m/i.test(v), noon = /中午/.test(v), per = pm || am || noon;
+    var m = v.match(/(\d{1,2})\s*(?:[:：]\s*(\d{2})|點\s*(?:(\d{1,2})\s*分?)?\s*(半)?|h\s*(\d{2})?|\.(\d{2}))/i), h, mi;
+    if (m) {
+      if (m[6] && !per) m = null;   // 12.27 這種可能是日期，沒有上午／下午就不當時間
+    }
+    if (m) { h = parseInt(m[1], 10); mi = parseInt(m[2] || m[3] || m[5] || m[6] || (m[4] ? 30 : 0), 10); }
+    else if (loose && (m = v.match(/\b(\d{2})(\d{2})\b/))) { h = parseInt(m[1], 10); mi = parseInt(m[2], 10); }
+    else return null;
+    if (pm && h < 12) h += 12; if (am && h === 12) h = 0; if (noon && h >= 1 && h <= 5) h += 12;
     if (h > 24 || mi > 59) return null;
     return (h % 24) * 60 + mi;
   }
@@ -91,20 +97,25 @@
     if (!L.large && !L.mid && !L.small && !L.fat) { var g = tx.match(/(\d+|[一二兩两三四五六七八九十])\s*(?:件|個|个|只|顆)?\s*(?:大)?行李(?!袋)/); if (g) L.large += num(g[1]) || 0; }
     return L;
   }
+  // 「預計 12.30 可以出關」：接機用出關時間當取車時間
+  function outTime(str) {
+    var m = String(str || '').match(new RegExp('(?:預計|約|大約)?\\s*(' + PERIOD + '?\\s*\\d{1,2}\\s*(?:[:：]\\s*\\d{2}|點\\s*(?:\\d{1,2}\\s*分?)?\\s*半?|\\.\\d{2}))\\s*(?:左右|可以|即可)?\\s*出關', 'i'));
+    return m ? parseTime(m[1].replace(/(\d)\.(\d{2})/, '$1:$2')) : null;
+  }
   // 表單格式（欄位：內容）
   function parseForm(kv, extra) {
     extra = extra || { text: '', dir: '' };
     function get(re) { for (var i = 0; i < kv.length; i++) if (re.test(kv[i][0])) return kv[i][1]; return ''; }
     function getNE(re) { for (var i = 0; i < kv.length; i++) if (re.test(kv[i][0]) && kv[i][1]) return kv[i][1]; return ''; }
     var t = { name: getNE(/姓名|^名字|^Name|^聯絡人|^旅客/i), phone: getNE(/電話|手機|Phone|聯絡方式/i), date: parseDate(getNE(/日期/)) || getNE(/日期/), timeRaw: getNE(/搭車時間|上車時間|接送時間|用車時間|出發時間|^時間|時間/), from: getNE(/上車|報到地|集合|出發地|起點/), to: getNE(/下車|目的地|到達地|終點|送達/), flight: getNE(/航班/), note: getNE(/備註|特殊需求/) };
-    t.time = parseTime(t.timeRaw, true);
+    t.time = outTime(t.timeRaw); if (t.time == null) t.time = parseTime(t.timeRaw, true);
     // 「聯絡人/電話：林以芃 0918081133」：同一欄同時有姓名和電話
     var pv = getNE(/電話|手機|Phone|聯絡方式/i), pm2 = pv.match(/\+?\d[\d\-\s]{7,}\d/);
     if (pm2) { t.phone = pm2[0].trim(); var rest = pv.replace(pm2[0], '').replace(/[,，、\s]+/g, ' ').trim(); if (rest && !t.name) t.name = rest; }
     else if (pv) t.phone = pv;
     if (t.name) { t.name = t.name.replace(/\+?\d[\d\-\s]{7,}\d/, '').trim(); }
     // 沒有冒號的行（例如「11/10」「PM 13:30」「JX205 16:20」）：補日期、時間、航班
-    if (!t.date) t.date = parseDate(extra.text) || '';
+    if (!t.date) t.date = parseDate(t.timeRaw) || parseDate(extra.text) || '';
     if (t.time == null) { var tl = extra.lines.filter(function (l) { return !/[A-Za-z]{2}\s?\d{2,4}\s+\d{1,2}:\d{2}/.test(l); }).map(function (l) { return parseTime(l); }).filter(function (x) { return x != null; }); if (tl.length) { t.time = tl[0]; t.timeRaw = hhmm(tl[0]); } }
     if (!t.flight) { var fre2 = /(?:^|[^A-Za-z0-9])([A-Z]{2}|[A-Z]\d|\d[A-Z])\s?(\d{2,4})(?![\d:：])/g, fm2; while ((fm2 = fre2.exec(extra.text))) { if (/^(AM|PM)$/i.test(fm2[1])) continue; t.flight = fm2[1] + fm2[2]; break; } }
     t.dir = extra.dir || '';
@@ -119,6 +130,7 @@
     t.lug = { large: num(get(/28吋|大型行李/)), mid: num(get(/22|中型行李/)), small: num(get(/20吋|小型行李/)), fat: num(get(/胖胖/)), bag: num(get(/手提/)), petbag: num(get(/寵物外出|寵物行李袋/)), petcart: num(get(/寵物推車|運輸籠/)) };
     Object.keys(t.lug).forEach(function (k) { t.lug[k] = t.lug[k] || 0; });
     if (!Object.keys(t.lug).some(function (k) { return t.lug[k] > 0; })) { var lv = getNE(/行李/); if (lv) t.lug = parseLugText(lv); }
+    if (!Object.keys(t.lug).some(function (k) { return t.lug[k] > 0; })) { var pl = getNE(/乘車人數|乘坐人數|乘客|人數/); if (pl) { var L2 = parseLugText(pl); if (Object.keys(L2).some(function (k) { return L2[k] > 0; })) t.lug = L2; } }
     return finishTrip(t);
   }
   // 自由格式：像「送機 116/1/9(六) AM04:15 新北市板橋區…，接2大人+2件28吋行李 ->第一航廈 虎航IT236」
@@ -127,8 +139,11 @@
     var ph = flat.match(/(?:\+?886[-\s]?)?0?9\d{2}[-\s]?\d{3}[-\s]?\d{3}/); t.phone = ph ? ph[0] : '';
     var k = flat.match(/(送機|接機|送|接)/); t.dir = k ? (k[1][0] === '送' ? 'drop' : 'pick') : '';
     t.date = parseDate(flat);
-    var tm = flat.match(/(?:到達|抵達|落地|起飛|搭機|上車|出發)?\s*時間\s*[:：]?\s*((?:AM|PM|上午|下午|早上|晚上|凌晨)?\s*\d{1,2}\s*[:：點]\s*\d{0,2})/i) || flat.match(/((?:AM|PM|上午|下午|早上|晚上|凌晨)?\s*\d{1,2}\s*[:：點]\s*\d{2})/i);
-    t.time = tm ? parseTime(tm[1]) : null; t.timeRaw = tm ? tm[1].trim() : '';
+    // 接機優先用「預計 12.30 可以出關」這種出關時間；沒有再用第一個看得懂的時間
+    var TOK = '(' + PERIOD + '?\\s*\\d{1,2}\\s*(?:[:：]\\s*\\d{2}|點\\s*(?:\\d{1,2}\\s*分?)?\\s*半?|\\.\\d{2}))';
+    var tm = flat.match(new RegExp('(?:預計|約|大約)?\\s*' + TOK + '\\s*(?:左右|可以|即可)?\\s*出關', 'i'));
+    t.time = tm ? parseTime(tm[1].replace(/(\d)\.(\d{2})/, '$1:$2')) : null; t.timeRaw = tm ? tm[1].trim() : '';
+    if (t.time == null) { var gre = new RegExp(TOK, 'ig'), gm; while ((gm = gre.exec(flat))) { var tv = parseTime(gm[1]); if (tv != null) { t.time = tv; t.timeRaw = gm[1].trim(); break; } } }
     var ad = flat.match(/(?:[台臺新]北市|[一-龥]{2}[市縣])[^\s，,;；。]*/); t.addr = ad ? ad[0] : '';
     if (!t.addr) { var d2 = flat.match(new RegExp('(?:' + BARE + ')[^\\s，,;；。]*')) || flat.match(/[一-龥]{1,3}[區鄉鎮][^\s，,;；。]*/); t.addr = d2 ? d2[0] : ''; }
     t.flight = ''; var fre = /(?:^|[^A-Za-z0-9])([A-Z]{2}|[A-Z]\d|\d[A-Z])\s?(\d{2,4})(?![\d:：])/g, fm;
@@ -150,13 +165,20 @@
     });
     var isForm = function (g) { return g.filter(function (x) { return /上車|下車|報到地|目的地|搭車|搭乘|乘車|乘坐|乘客|人數|行李|安全座椅|航班/.test(x[0]); }).length >= 3; };
     // 客人常把接機、送機兩張表單一起貼：欄位名稱第二次出現，就當作下一張表單開始
+    // 先看有沒有用空行隔開的多張表單；有兩張以上就直接照空行分
+    var segMap = {}, segNo = 0, prevBlank = true;
+    lines.forEach(function (ln, idx) { if (!ln.trim()) { prevBlank = true; return; } if (prevBlank && idx > 0) segNo++; prevBlank = false; segMap[idx] = segNo; });
+    var segGroups = {};
+    kv.forEach(function (x) { (segGroups[segMap[x[2]]] = segGroups[segMap[x[2]]] || []).push(x); });
+    var segList = Object.keys(segGroups).map(function (k) { return segGroups[k]; });
     var groups = [], cur = [], seen = {};
+    if (segList.filter(isForm).length >= 2) groups = segList; else {
     kv.forEach(function (x) {
       var base = x[0].replace(/[（(].*$/, '');
       if (seen[base] && /日期|姓名|上車|下車|報到地|目的地|航班|電話/.test(base)) { groups.push(cur); cur = []; seen = {}; }
       seen[base] = 1; cur.push(x);
     });
-    groups.push(cur);
+    groups.push(cur); }
     var forms = [], prevEnd = -1;
     groups.forEach(function (g) {
       if (!g.length) return;
@@ -209,7 +231,7 @@
       if (seats > 0) rows.push(['兒童安全座椅／增高墊 ×' + seats, seats * FEE.seat]);
       if (S.sign) rows.push(['舉牌服務', FEE.sign]);
       if (S.km > 0) rows.push(['行程加點 ' + S.km + ' 公里' + (S.km < FEE.kmMin ? '（以' + FEE.kmMin + '公里計）' : ''), Math.max(S.km, FEE.kmMin) * FEE.kmRate]);
-      groups.push({ title: nT > 1 ? [t.date, t.time != null ? hhmm(t.time) : '', lab].filter(Boolean).join(' ') : '', rows: rows });
+      groups.push({ title: nT > 1 ? [t.date, t.time != null ? hhmm(t.time) : '', lab].filter(Boolean).join(' ') : '', dir: lab, when: [t.date, t.time != null ? hhmm(t.time) : ''].filter(Boolean).join(' '), rows: rows });
     });
     if (T.round && nT > 1) groups.push({ title: '', rows: [['來回同時預約優惠', -FEE.round]] });
     var total = groups.reduce(function (n, g) { return n + g.rows.reduce(function (m, r) { return m + r[1]; }, 0); }, 0);
@@ -233,9 +255,10 @@
   function copyMsg(car, T, q) {
     var one = T.trips.length === 1, t0 = T.trips[0];
     var head = one ? [t0.date, t0.time != null ? hhmm(t0.time) : '', t0.dir === 'pick' ? '接機' : '送機'].filter(Boolean).join(' ') : '來回接送機';
-    var body = q.groups.map(function (g) {
-      return (g.title ? '▍' + g.title + '\n' : '') + g.rows.map(function (r) { return '・' + r[0] + '：' + (r[1] < 0 ? '−' : '') + fmt(Math.abs(r[1])); }).join('\n');
-    }).join('\n');
+    // 明細：先「接機明細」再「送機明細」，每段標上日期時間；來回優惠放最後
+    var gs = q.groups.filter(function (g) { return g.dir; }).sort(function (x, y) { return (x.dir === '接機' ? 0 : 1) - (y.dir === '接機' ? 0 : 1); }), tail = q.groups.filter(function (g) { return !g.dir; });
+    var line = function (r) { return '・' + r[0] + '：' + (r[1] < 0 ? '−' : '') + fmt(Math.abs(r[1])); };
+    var body = gs.map(function (g) { return '▍' + g.dir + '明細' + (g.when ? '（' + g.when + '）' : '') + '\n' + g.rows.map(line).join('\n'); }).concat(tail.map(function (g) { return g.rows.map(line).join('\n'); })).join('\n\n');
     var nm = (T.trips.filter(function (t) { return t.name; })[0] || {}).name || '';
     var vars = { '標題': head, '車款': car.name, '明細': body, '合計': fmt(q.total), '客人姓名': nm };
     return (C.tpl || DEF_TPL).replace(/\{([^{}]+)\}/g, function (m, k) { return vars.hasOwnProperty(k) ? vars[k] : m; });
