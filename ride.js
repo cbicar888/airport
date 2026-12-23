@@ -282,13 +282,13 @@
   }
   var DEF_DTPL = '姓名：{姓名}\n聯絡電話：{電話}\n搭車日期：{日期}\n搭車時間（24小時制）：{時間}\n上車地址：{上車}\n下車地點：{下車}\n航班編號：{航班}\n乘車人數：{人數}\n行李數量：{行李}\n備註需求：{備註}\n\n服務駕駛資料\n駕駛資料\n姓名：{司機姓名}\n電話：{司機電話}\n車型：{車型}\n車色：{車色}\n車牌：{車牌}\n\n*抵達時請聯繫客人用車\n*不須代收\n*要簽派車單、註明開始.結束時間';
   function dispatchText(cust, bk, t) {
-    var dv = bk.drv || {}, ppl = t.people ? t.people + (t.adult != null || t.kid != null ? '（大人' + (t.adult || 0) + '、小孩' + (t.kid || 0) + '）' : '') : '';
+    var dv = t.drv || bk.drv || {}, ppl = t.people ? t.people + (t.adult != null || t.kid != null ? '（大人' + (t.adult || 0) + '、小孩' + (t.kid || 0) + '）' : '') : '';
     var vars = { '姓名': cust.name || '', '電話': cust.phone || '', '日期': t.date, '時間': t.time, '上車': t.from, '下車': t.to, '航班': t.flight, '人數': ppl, '行李': t.lug, '備註': t.note, '司機姓名': dv.name || '', '司機電話': dv.phone || '', '車型': dv.model || '', '車色': dv.color || '', '車牌': dv.plate || '' };
     return (C.dtpl || DEF_DTPL).replace(/\{([^{}]+)\}/g, function (m, k) { return vars.hasOwnProperty(k) ? vars[k] : m; });
   }
   function dispatchDlg(cust, bk, title) {
     var trips = bk.trips || [], dlg = document.createElement('dialog'); dlg.className = 'r-dlg wide';
-    dlg.innerHTML = '<form method="dialog"><div class="r-dt">' + esc(title || '📋 派車資料') + '</div>' + (bk.drv ? '' : '<div class="r-warn" style="padding:8px 10px;font-size:13px">這筆預約還沒指派司機，司機欄位會是空白。</div>') +
+    dlg.innerHTML = '<form method="dialog"><div class="r-dt">' + esc(title || '📋 派車資料') + '</div>' + ((bk.trips || []).every(function (t) { return t.drv || bk.drv; }) ? '' : '<div class="r-warn" style="padding:8px 10px;font-size:13px">有行程還沒指派司機，司機欄位會是空白。</div>') +
       trips.map(function (t, i) { return '<div class="r-dm"><div class="r-dmh">' + esc([t.date, t.time, t.dir].filter(Boolean).join(' ')) + '</div><pre class="r-dmt">' + esc(dispatchText(cust, bk, t)) + '</pre><button type="button" class="r-copy" data-i="' + i + '">📋 複製這一趟</button></div>'; }).join('') +
       '<div class="r-da"><button type="button" class="edit">✏️ 編輯範本</button><button type="button" class="cancel">關閉</button></div></form>';
     root.appendChild(dlg);
@@ -411,17 +411,20 @@
   }
   function driversDlg() {
     var dlg = document.createElement('dialog'); dlg.className = 'r-dlg';
-    function row(d) { return '<div class="r-dr"><input data-k="name" placeholder="姓名" value="' + esc(d.name) + '"><input data-k="phone" placeholder="電話" inputmode="tel" value="' + esc(d.phone) + '"><input data-k="model" placeholder="車型（例：Granvia 7座含司機）" value="' + esc(d.model || '') + '"><input data-k="color" placeholder="車色" value="' + esc(d.color || '') + '"><input data-k="plate" placeholder="車牌" value="' + esc(d.plate || '') + '"><button type="button" class="x" aria-label="移除">✕</button></div>'; }
-    dlg.innerHTML = '<form method="dialog"><div class="r-dt">🚖 常用司機</div><div class="r-info">設定好之後，「確定預約」時可以直接選司機，並自動帶入派車資料。</div><div class="r-drs">' + C.drivers.map(row).join('') + '</div><button type="button" class="add r-addd">＋ 新增司機</button><div class="err"></div><div class="r-da"><button type="button" class="cancel">取消</button><button class="ok">儲存</button></div></form>';
+    function sum(d) { return [d.model, d.color, d.plate].filter(Boolean).join('　') || '尚未填車輛資料'; }
+    function row(d, open) { return '<details class="r-pg r-dr2"' + (open ? ' open' : '') + '><summary><b class="dn">' + esc(d.name || '（新司機）') + '</b><span class="r-ps">' + esc(sum(d)) + '</span></summary><div class="r-dr"><input data-k="name" placeholder="姓名" value="' + esc(d.name) + '"><input data-k="phone" placeholder="電話" inputmode="tel" value="' + esc(d.phone) + '"><input data-k="model" placeholder="車型（例：Granvia 7座含司機）" value="' + esc(d.model || '') + '"><input data-k="color" placeholder="車色" value="' + esc(d.color || '') + '"><input data-k="plate" placeholder="車牌" value="' + esc(d.plate || '') + '"></div><button type="button" class="r-delg x">🗑 刪除這位司機</button></details>'; }
+    dlg.innerHTML = '<form method="dialog"><div class="r-dt">🚖 常用司機</div><div class="r-info">設定好之後，「確定預約」時可以直接選司機，並自動帶入派車資料。點卡片展開編輯。</div><div class="r-drs">' + C.drivers.map(function (d) { return row(d, false); }).join('') + '</div><button type="button" class="add r-addd">＋ 新增司機</button><div class="err"></div><div class="r-da"><button type="button" class="cancel">取消</button><button class="ok">儲存</button></div></form>';
     root.appendChild(dlg);
     var box = dlg.querySelector('.r-drs'), err = dlg.querySelector('.err'), ok = dlg.querySelector('.ok');
+    function val(c, k) { return c.querySelector('[data-k=' + k + ']').value.trim(); }
     dlg.addEventListener('close', function () { dlg.remove(); });
-    dlg.addEventListener('click', function (e) { if (e.target.classList.contains('x')) e.target.parentNode.remove(); });
-    dlg.querySelector('.r-addd').onclick = function () { box.insertAdjacentHTML('beforeend', row({ name: '', phone: '', model: '', color: '', plate: '' })); };
+    dlg.addEventListener('click', function (e) { if (e.target.classList.contains('x')) { var c = e.target.closest('details'); if (c) c.remove(); } });
+    dlg.addEventListener('input', function (e) { var c = e.target.closest && e.target.closest('details.r-dr2'); if (!c) return; var d = { name: val(c, 'name'), model: val(c, 'model'), color: val(c, 'color'), plate: val(c, 'plate') }; c.querySelector('.dn').textContent = d.name || '（新司機）'; c.querySelector('.r-ps').textContent = sum(d); });
+    dlg.querySelector('.r-addd').onclick = function () { box.insertAdjacentHTML('beforeend', row({ name: '', phone: '', model: '', color: '', plate: '' }, true)); var l = box.lastElementChild; l.scrollIntoView({ block: 'nearest' }); l.querySelector('[data-k=name]').focus(); };
     dlg.querySelector('.cancel').onclick = function () { dlg.close(); };
     dlg.querySelector('form').onsubmit = function (e) {
       e.preventDefault();
-      var ds = [].map.call(box.querySelectorAll('.r-dr'), function (r) { return { name: r.querySelector('[data-k=name]').value.trim(), phone: r.querySelector('[data-k=phone]').value.trim(), model: r.querySelector('[data-k=model]').value.trim(), color: r.querySelector('[data-k=color]').value.trim(), plate: r.querySelector('[data-k=plate]').value.trim() }; }).filter(function (d) { return d.name; });
+      var ds = [].map.call(box.querySelectorAll('details.r-dr2'), function (r) { return { name: val(r, 'name'), phone: val(r, 'phone'), model: val(r, 'model'), color: val(r, 'color'), plate: val(r, 'plate') }; }).filter(function (d) { return d.name; });
       ok.disabled = true; err.textContent = '儲存中…';
       api({ action: 'saveDrivers', drivers: ds }).then(function (d) { if (d && d.ok) { C.drivers = ds; dlg.close(); } else { err.textContent = '儲存失敗（Apps Script 可能還沒更新）'; ok.disabled = false; } },
         function (er) { err.textContent = (er && er.message === 'nopin') ? C.err : '連線失敗'; ok.disabled = false; });
@@ -437,7 +440,7 @@
     dlg.innerHTML = '<form method="dialog"><div class="r-dt">✅ 確定預約（' + esc(car.short) + '　' + fmt(q.total) + '）</div>' +
       (ex ? '<div class="r-info">老客人，會把這次預約加到他的紀錄（目前 ' + (ex.bookings || []).length + ' 次）</div>' : '<div class="r-info">新客人，會建立客人資料</div>') +
       '<label>姓名</label><input name="name" value="' + esc(name) + '"><label>電話</label><input name="phone" value="' + esc(phone) + '" inputmode="tel">' +
-      '<label>類別</label><select name="type">' + typeOpts(ex ? ex.type : '一般') + '</select><label>指派司機（選填）</label><select name="driver"><option value="">尚未指派</option>' + C.drivers.map(function (d) { return '<option>' + esc(d.name) + '</option>'; }).join('') + '</select><label>備註（選填）</label><textarea name="note" rows="2">' + esc(ex && ex.note ? ex.note : '') + '</textarea>' +
+      '<label>類別</label><select name="type">' + typeOpts(ex ? ex.type : '一般') + '</select>' + T.trips.map(function (t, i) { return '<label>' + esc([t.dir === 'pick' ? '接機' : '送機', t.date, t.time != null ? hhmm(t.time) : ''].filter(Boolean).join(' ')) + '　指派司機（選填）</label><select class="drvsel" data-i="' + i + '"><option value="">尚未指派</option>' + C.drivers.map(function (d) { return '<option>' + esc(d.name) + '</option>'; }).join('') + '</select>'; }).join('') + '<label>備註（選填）</label><textarea name="note" rows="2">' + esc(ex && ex.note ? ex.note : '') + '</textarea>' +
       '<div class="err"></div><div class="r-da"><button type="button" class="cancel">取消</button><button class="ok">確定預約</button></div></form>';
     root.appendChild(dlg);
     var f = dlg.querySelector('form'), err = dlg.querySelector('.err'), ok = dlg.querySelector('.ok');
@@ -447,7 +450,9 @@
       e.preventDefault();
       if (!f.name.value.trim() && !f.phone.value.trim()) { err.textContent = '姓名或電話至少填一個'; return; }
       ok.disabled = true; err.textContent = '儲存中…';
-      var booking = { ts: Date.now(), driver: f.driver.value, group: activeGroup(), car: car.name, total: q.total, round: T.round && T.trips.length > 1, trips: T.trips.map(tripRec), drv: (C.drivers.filter(function (x) { return x.name === f.driver.value; })[0] || null) };
+      var trs = T.trips.map(tripRec), names = [];
+      [].forEach.call(dlg.querySelectorAll('.drvsel'), function (sel) { var dv = C.drivers.filter(function (x) { return x.name === sel.value; })[0] || null; trs[+sel.dataset.i].drv = dv; if (dv && names.indexOf(dv.name) < 0) names.push(dv.name); });
+      var booking = { ts: Date.now(), driver: names.join('、'), group: activeGroup(), car: car.name, total: q.total, round: T.round && T.trips.length > 1, trips: trs };
       api({ action: 'confirmBooking', name: f.name.value, phone: f.phone.value, type: f.type.value, note: f.note.value, booking: booking }).then(function (d) {
         if (d && d.ok) { var i = C.list.map(function (c) { return c.id; }).indexOf(d.cust.id); if (i >= 0) C.list[i] = d.cust; else C.list.push(d.cust); dlg.close(); render(); dispatchDlg(d.cust, booking, '✅ 已確定預約（' + (d.cust.name || d.cust.phone) + '・' + d.cust.type + '・第 ' + d.cust.bookings.length + ' 次）'); }
         else { err.textContent = (d && d.msg) || '儲存失敗（Apps Script 可能還沒更新）'; ok.disabled = false; }
