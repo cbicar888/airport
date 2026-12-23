@@ -286,15 +286,38 @@
     var vars = { '姓名': cust.name || '', '電話': cust.phone || '', '日期': t.date, '時間': t.time, '上車': t.from, '下車': t.to, '航班': t.flight, '人數': ppl, '行李': t.lug, '備註': t.note, '司機姓名': dv.name || '', '司機電話': dv.phone || '', '車型': dv.model || '', '車色': dv.color || '', '車牌': dv.plate || '' };
     return (C.dtpl || DEF_DTPL).replace(/\{([^{}]+)\}/g, function (m, k) { return vars.hasOwnProperty(k) ? vars[k] : m; });
   }
+  function assignDlg(cust, bk, title) {
+    var cur = C.list.filter(function (c) { return c.id === cust.id; })[0] || cust;
+    bk = (cur.bookings || []).filter(function (x) { return String(x.ts) === String(bk.ts); })[0] || bk;
+    var trips = bk.trips || [], dlg = document.createElement('dialog'); dlg.className = 'r-dlg';
+    var opts = function (sel) { var ds = C.drivers.slice(); if (sel && !ds.some(function (d) { return d.name === sel; })) ds.push({ name: sel }); return '<option value="">尚未指派</option>' + ds.map(function (d) { return '<option' + (d.name === sel ? ' selected' : '') + '>' + esc(d.name) + '</option>'; }).join(''); };
+    dlg.innerHTML = '<form method="dialog"><div class="r-dt">🚖 指派司機（' + esc(cust.name || cust.phone || '') + '）</div>' + (C.drivers.length ? '' : '<div class="r-warn" style="padding:8px 10px;font-size:13px">還沒有常用司機，請先到「🚖 常用司機」新增。</div>') +
+      trips.map(function (t, i) { var sel = (t.drv || bk.drv || {}).name || ''; return '<label>' + esc([t.dir, t.date, t.time].filter(Boolean).join(' ')) + '</label><select class="drvsel" data-i="' + i + '">' + opts(sel) + '</select>'; }).join('') +
+      '<div class="err"></div><div class="r-da"><button type="button" class="cancel">取消</button><button class="ok">儲存</button></div></form>';
+    root.appendChild(dlg);
+    var err = dlg.querySelector('.err'), ok = dlg.querySelector('.ok');
+    dlg.addEventListener('close', function () { dlg.remove(); });
+    dlg.querySelector('.cancel').onclick = function () { dlg.close(); };
+    dlg.querySelector('form').onsubmit = function (e) {
+      e.preventDefault(); ok.disabled = true; err.textContent = '儲存中…';
+      var ds = [].map.call(dlg.querySelectorAll('.drvsel'), function (sel, i) { var n = sel.value, old = trips[i].drv || bk.drv; return n ? (C.drivers.filter(function (x) { return x.name === n; })[0] || (old && old.name === n ? old : { name: n })) : null; });
+      api({ action: 'setBookingDrivers', id: cust.id, ts: bk.ts, drivers: ds }).then(function (d) {
+        if (d && d.ok) { var i = C.list.map(function (c) { return c.id; }).indexOf(d.cust.id); if (i >= 0) C.list[i] = d.cust; dlg.close(); render(); var nb = (d.cust.bookings || []).filter(function (x) { return String(x.ts) === String(bk.ts); })[0] || bk; dispatchDlg(d.cust, nb, title || '📋 派車資料'); }
+        else { err.textContent = (d && d.msg) || '儲存失敗（Apps Script 還沒更新，請貼上新版並重新部署）'; ok.disabled = false; }
+      }, function (er) { err.textContent = (er && er.message === 'nopin') ? C.err : '連線失敗'; ok.disabled = false; });
+    };
+    dlg.showModal();
+  }
   function dispatchDlg(cust, bk, title) {
     var trips = bk.trips || [], dlg = document.createElement('dialog'); dlg.className = 'r-dlg wide';
     dlg.innerHTML = '<form method="dialog"><div class="r-dt">' + esc(title || '📋 派車資料') + '</div>' + ((bk.trips || []).every(function (t) { return t.drv || bk.drv; }) ? '' : '<div class="r-warn" style="padding:8px 10px;font-size:13px">有行程還沒指派司機，司機欄位會是空白。</div>') +
       trips.map(function (t, i) { return '<div class="r-dm"><div class="r-dmh">' + esc([t.date, t.time, t.dir].filter(Boolean).join(' ')) + '</div><pre class="r-dmt">' + esc(dispatchText(cust, bk, t)) + '</pre><button type="button" class="r-copy" data-i="' + i + '">📋 複製這一趟</button></div>'; }).join('') +
-      '<div class="r-da"><button type="button" class="edit">✏️ 編輯範本</button><button type="button" class="cancel">關閉</button></div></form>';
+      '<div class="r-da">' + (cust && cust.id ? '<button type="button" class="asg">🚖 指派司機</button>' : '') + '<button type="button" class="edit">✏️ 編輯範本</button><button type="button" class="cancel">關閉</button></div></form>';
     root.appendChild(dlg);
     dlg.addEventListener('close', function () { dlg.remove(); });
     dlg.querySelector('.cancel').onclick = function () { dlg.close(); };
     dlg.querySelector('.edit').onclick = function () { dlg.close(); tplDlg('dispatch'); };
+    var ab = dlg.querySelector('.asg'); if (ab) ab.onclick = function () { dlg.close(); assignDlg(cust, bk, title); };
     [].forEach.call(dlg.querySelectorAll('.r-copy'), function (bt) { bt.onclick = function () { copyText(dispatchText(cust, bk, trips[+bt.dataset.i]), bt); }; });
     dlg.showModal();
   }
@@ -476,7 +499,7 @@
         d += '<div class="r-ed"><label>姓名</label><input data-k="name" value="' + esc(c.name) + '"><label>電話</label><input data-k="phone" value="' + esc(c.phone) + '"><label>類別</label><select data-k="type">' + typeOpts(c.type) + '</select><label>備註</label><textarea data-k="note" rows="2">' + esc(c.note) + '</textarea>' +
           '<div class="r-row"><button data-a="csave" data-id="' + esc(c.id) + '" class="pri">💾 儲存</button><button data-a="cfill" data-id="' + esc(c.id) + '">帶入新單</button><button data-a="cdel" data-id="' + esc(c.id) + '" class="danger">刪除</button></div></div>';
         d += '<div class="r-hist">' + (bk.length ? bk.slice().reverse().map(function (b) {
-          return '<div class="r-h"><b>' + new Date(b.ts).toLocaleDateString('zh-TW') + '</b> ' + esc(b.car) + ' ' + fmt(b.total) + (b.driver ? ' 🚖' + esc(b.driver) : '') + ' <button class="r-mini" data-a="dmsg" data-id="' + esc(c.id) + '" data-ts="' + b.ts + '">📋 派車資料</button><div class="r-hs">' + (b.trips || []).map(function (t) { return esc([t.date, t.time, t.dir, t.addr].filter(Boolean).join(' ')); }).join('<br>') + '</div></div>';
+          return '<div class="r-h"><b>' + new Date(b.ts).toLocaleDateString('zh-TW') + '</b> ' + esc(b.car) + ' ' + fmt(b.total) + (b.driver ? ' 🚖' + esc(b.driver) : '') + ' <button class="r-mini" data-a="asg" data-id="' + esc(c.id) + '" data-ts="' + b.ts + '">🚖 指派司機</button><button class="r-mini" data-a="dmsg" data-id="' + esc(c.id) + '" data-ts="' + b.ts + '">📋 派車資料</button><div class="r-hs">' + (b.trips || []).map(function (t) { return esc([t.date, t.time, t.dir, t.addr].filter(Boolean).join(' ')); }).join('<br>') + '</div></div>';
         }).join('') : '<div class="r-empty">還沒有預約紀錄</div>') + '</div>';
       }
       return d + '</details>';
@@ -561,6 +584,7 @@
     else if (a === 'csave') { var cd = b.closest('details'), cc = C.list.filter(function (c) { return c.id === b.dataset.id; })[0], pl = { action: 'saveCust', id: cc.id }; [].forEach.call(cd.querySelectorAll('[data-k]'), function (el) { pl[el.dataset.k] = el.value; }); api(pl).then(function (d) { if (d && d.ok) { Object.assign(cc, d.cust); alert('✅ 已儲存'); render(); } else alert((d && d.msg) || '儲存失敗'); }); }
     else if (a === 'cfill') { var cf = C.list.filter(function (c) { return c.id === b.dataset.id; })[0]; S.text = '姓名：' + (cf.name || '') + '\n電話號碼：' + (cf.phone || '') + '\n'; S.p = parse(S.text); S.view = 'quote'; render(); var tx = document.getElementById('rText'); if (tx) { tx.focus(); tx.setSelectionRange(S.text.length, S.text.length); } }
     else if (a === 'tpl') tplDlg("quote");
+    else if (a === 'asg') { var ac = C.list.filter(function (c) { return c.id === b.dataset.id; })[0], ab2 = ac && (ac.bookings || []).filter(function (x) { return String(x.ts) === b.dataset.ts; })[0]; if (ab2) assignDlg(ac, ab2); }
     else if (a === 'dmsg') { var dc2 = C.list.filter(function (c) { return c.id === b.dataset.id; })[0], db = dc2 && (dc2.bookings || []).filter(function (x) { return String(x.ts) === b.dataset.ts; })[0]; if (db) dispatchDlg(dc2, db, '📋 派車資料'); }
     else if (a === 'prices') priceDlg();
     else if (a === 'drivers') driversDlg();
